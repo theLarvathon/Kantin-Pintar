@@ -3,7 +3,8 @@
 
 const BUDGET_OPTIONS = [10000, 15000, 20000, 30000];
 const TIME_OPTIONS = [5, 10];
-const OVERHEAD = QUEUE_TIME + DELIVERY_TIME;
+const ALGO_KEYS = ["greedy", "recursive", "dynamic_programming"];
+let MENU = [], QUEUE_TIME = 2, DELIVERY_TIME = 3, OVERHEAD = 5;   // diisi dari GET /api/menus
 const ALGO_INFO = [
   { cls: "algo-greedy", icon: "⚡", desc: "Mengurutkan menu dari rasio nilai guna terhadap biaya+waktu tertinggi, lalu mengambil yang masih muat. Cepat, tetapi belum tentu optimal." },
   { cls: "algo-rec", icon: "🔁", desc: "Menjelajah semua kombinasi pilih/lewati secara rekursif dan menyimpan kombinasi terbaik." },
@@ -110,23 +111,30 @@ function updatePlannerState() {
   $("budgetChips").innerHTML = BUDGET_OPTIONS.map((v) => `<button class="chip ${Number(rb) === v ? "active" : ""}" data-budget="${v}">${rupiah(v)}</button>`).join("");
   $("timeChips").innerHTML = TIME_OPTIONS.map((v) => `<button class="chip ${Number(rt) === v ? "active" : ""}" data-time="${v}">${v} menit</button>`).join("");
 }
-function runPlanner() {
+async function runPlanner() {
   if (validateInput($("budgetInput").value, $("timeInput").value)) return updatePlannerState();
   const budget = Number($("budgetInput").value), time = Number($("timeInput").value);
-  const menuTime = Math.max(0, time - OVERHEAD);          // antre & antar sudah memakai jatah waktu
   $("runBtn").disabled = true;
   $("results").innerHTML = `<div class="spinner" aria-label="Memuat"></div>`;
   $("hasil").scrollIntoView();
-  setTimeout(() => {
+  try {
+    const res = await fetch("/api/recommend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ budget, max_time: time }) });
+    const json = await res.json().catch(() => null);
+    if (!res.ok || !json || !json.success) throw new Error((json && json.error && json.error.message) || `Server mengembalikan status ${res.status}.`);
+    const d = json.data;
+    if (!d || !d.planning_result || !ALGO_KEYS.every((k) => d[k] && Array.isArray(d[k].items) && d[k].planning)) throw new Error("Format respons server tidak valid.");
     lastInput = { budget, time };
-    lastResults = [greedyRecommendation(budget, menuTime), recursiveBacktracking(budget, menuTime), dynamicProgramming(budget, menuTime)];
-    let best = 0;                                          // pilih benefit tertinggi (seri: urutan terakhir = DP)
-    lastResults.forEach((r, i) => { if (r.benefit >= lastResults[best].benefit) best = i; });
-    selectedIdx = best;
+    lastResults = ALGO_KEYS.map((k) => ({ name: d[k].name, items: d[k].items, price: d[k].total_cost, time: d[k].prep_time, planning: d[k].planning }));
+    selectedIdx = Math.max(0, ALGO_KEYS.indexOf(d.planning_result.algorithm));
     renderRecommendation();
     renderPlanning();
-    $("runBtn").disabled = false;
-  }, 350);
+  } catch (err) {
+    $("results").innerHTML = `<p id="apiError" class="card p-6 text-center hint bad"></p>`;
+    $("apiError").textContent = "Gagal memuat rekomendasi: " + (err instanceof TypeError ? "tidak dapat terhubung ke server. Pastikan backend Flask sedang berjalan." : err.message);
+    showToast("Terjadi kesalahan");
+  } finally {
+    updatePlannerState();
+  }
 }
 
 /* ===== HASIL ===== */
@@ -157,25 +165,24 @@ function renderRecommendation() {
     <div class="grid sm:grid-cols-2 gap-3 mt-4">
       <div class="card p-3 text-sm"><div class="text-xs muted">💰 Harga terendah</div>${leaders(lastResults, "price")}</div>
       <div class="card p-3 text-sm"><div class="text-xs muted">⏱️ Waktu tercepat</div>${leaders(lastResults, "time")}</div></div>
-    `;
+    <p class="card p-4 mt-4 text-sm"><b>Kesimpulan:</b> ${conclusion(lastResults)}</p>`;
 }
 function renderPlanning() {
-  const r = lastResults[selectedIdx], { budget, time } = lastInput;
+  const r = lastResults[selectedIdx], p = r.planning, { budget, time } = lastInput;
   if (!r.items.length) {
     const minTime = Math.min(...MENU.map((m) => m.time)) + OVERHEAD;
     $("planning").innerHTML = `<p class="card p-6 text-center fade-in">Belum ada menu yang muat. Waktu minimal sekitar <b>${minTime} menit</b> (menu tercepat + antre + antar) dan anggaran minimal ${rupiah(Math.min(...MENU.map((m) => m.price)))}.</p>`;
     return;
   }
-  const total = r.time + OVERHEAD, ok = total <= time;
   const row = (l, v) => `<div class="flex justify-between"><dt>${l}</dt><dd class="font-semibold">${v}</dd></div>`;
   $("planning").innerHTML = `<div class="grid md:grid-cols-3 gap-4 fade-in">
-    <div class="card p-5"><p class="text-sm muted">Total Belanja</p><p class="text-2xl font-extrabold accent">${rupiah(r.price)}</p><p class="text-xs muted mt-1">dari anggaran ${rupiah(budget)}</p></div>
-    <div class="card p-5"><p class="text-sm muted">Sisa Uang</p><p class="text-2xl font-extrabold accent">${rupiah(budget - r.price)}</p><p class="text-xs muted mt-1">${rupiah(budget)} − ${rupiah(r.price)}</p></div>
-    <div class="card p-5"><p class="text-sm muted">Total Waktu</p><p class="text-2xl font-extrabold accent">${total} menit</p>
-      <p class="text-xs mt-1">${ok ? "✅" : "⚠️"} batas ${time} menit</p></div>
+    <div class="card p-5"><p class="text-sm muted">Total Belanja</p><p class="text-2xl font-extrabold accent">${rupiah(p.total_cost)}</p><p class="text-xs muted mt-1">dari anggaran ${rupiah(budget)}</p></div>
+    <div class="card p-5"><p class="text-sm muted">Sisa Uang</p><p class="text-2xl font-extrabold accent">${rupiah(p.remaining_budget)}</p><p class="text-xs muted mt-1">${rupiah(budget)} − ${rupiah(p.total_cost)}</p></div>
+    <div class="card p-5"><p class="text-sm muted">Total Waktu</p><p class="text-2xl font-extrabold accent">${p.total_time} menit</p>
+      <p class="text-xs mt-1">${p.within_time_limit ? "✅" : "⚠️"} batas ${time} menit</p></div>
     <div class="card p-5 md:col-span-3"><h3 class="font-bold heading mb-2">Rincian Waktu (${r.name})</h3><dl class="text-sm space-y-1">
-      ${row("Persiapan/pemesanan menu (" + r.items.length + " menu)", r.time + " menit")}${row("Antrean", QUEUE_TIME + " menit")}${row("Pengantaran", DELIVERY_TIME + " menit")}
-      <div class="flex justify-between pt-2 border-t line"><dt class="font-bold">Total</dt><dd class="font-bold">${total} menit</dd></div></dl></div></div>`;
+      ${row("Persiapan/pemesanan menu (" + r.items.length + " menu)", p.prep_time + " menit")}${row("Antrean", p.queue_time + " menit")}${row("Pengantaran", p.delivery_time + " menit")}
+      <div class="flex justify-between pt-2 border-t line"><dt class="font-bold">Total</dt><dd class="font-bold">${p.total_time} menit</dd></div></dl></div></div>`;
 }
 function applyToCart(idx) {
   selectedIdx = idx;
@@ -220,4 +227,17 @@ $("navToggle").addEventListener("click", () => {
 $("navLinks").addEventListener("click", (e) => { if (e.target.closest("a")) $("navLinks").classList.remove("open"); });
 
 setTheme(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").matches);
-renderCategories(); renderMenu(); renderCart(); updatePlannerState(); setupReveal();
+async function loadMenus() {
+  $("menuGrid").innerHTML = `<div class="spinner" aria-label="Memuat menu"></div>`;
+  try {
+    const res = await fetch("/api/menus");
+    const json = await res.json();
+    if (!res.ok || !json.success) throw new Error();
+    MENU = Object.values(json.data.categories).flat();
+    QUEUE_TIME = json.data.queue_time; DELIVERY_TIME = json.data.delivery_time; OVERHEAD = QUEUE_TIME + DELIVERY_TIME;
+    renderCategories(); renderMenu(); renderCart(); updatePlannerState();
+  } catch (err) {
+    $("menuGrid").innerHTML = `<p class="card p-8 text-center hint bad">Gagal memuat menu. Jalankan backend (python backend/app.py) lalu buka http://127.0.0.1:5000</p>`;
+  }
+}
+renderCart(); updatePlannerState(); setupReveal(); loadMenus();
