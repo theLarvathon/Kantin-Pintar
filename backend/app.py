@@ -30,12 +30,7 @@ def create_app():
 
     # Registrasi API Blueprint
     app.register_blueprint(api)
-    @api.get("/health")
-    def health():
-        return jsonify(
-            success=True,
-            message="Kantin Pintar API is running"
-    )
+
     # Halaman utama
     @app.get("/")
     def index():
@@ -87,14 +82,6 @@ def create_app():
 app = create_app()
 
 
-# Menjalankan server lokal
 if __name__ == "__main__":
     port = int(os.environ.get("PORT", 8000))
-
-    print(f"Kantin Pintar berjalan di http://127.0.0.1:{port}")
-
-    app.run(
-        host="127.0.0.1",
-        port=port,
-        debug=os.environ.get("FLASK_DEBUG") == "1"
-    )
+    app.run(host="127.0.0.1", port=port, debug=False)
