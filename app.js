@@ -1,4 +1,6 @@
 "use strict";
+// URL Backend PythonAnywhere
+const API_URL = "https://syafik.pythonanywhere.com";
 /* Tampilan & interaksi. Logika algoritma ada di algorithms.js */
 
 const BUDGET_OPTIONS = [10000, 15000, 20000, 30000];
@@ -118,7 +120,16 @@ async function runPlanner() {
   $("results").innerHTML = `<div class="spinner" aria-label="Memuat"></div>`;
   $("hasil").scrollIntoView();
   try {
-    const res = await fetch("/api/recommend", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ budget, max_time: time }) });
+    const res = await fetch(`${API_URL}/api/recommend`, {
+    method: "POST",
+    headers: {
+        "Content-Type": "application/json"
+    },
+    body: JSON.stringify({
+        budget,
+        max_time: time
+    })
+});
     const json = await res.json().catch(() => null);
     if (!res.ok || !json || !json.success) throw new Error((json && json.error && json.error.message) || `Server mengembalikan status ${res.status}.`);
     const d = json.data;
@@ -230,14 +241,14 @@ setTheme(window.matchMedia && window.matchMedia("(prefers-color-scheme: dark)").
 async function loadMenus() {
   $("menuGrid").innerHTML = `<div class="spinner" aria-label="Memuat menu"></div>`;
   try {
-    const res = await fetch("/api/menus");
+    const res = await fetch(`${API_URL}/api/menus`);
     const json = await res.json();
     if (!res.ok || !json.success) throw new Error();
     MENU = Object.values(json.data.categories).flat();
     QUEUE_TIME = json.data.queue_time; DELIVERY_TIME = json.data.delivery_time; OVERHEAD = QUEUE_TIME + DELIVERY_TIME;
     renderCategories(); renderMenu(); renderCart(); updatePlannerState();
   } catch (err) {
-    $("menuGrid").innerHTML = `<p class="card p-8 text-center hint bad">Gagal memuat menu. Jalankan backend (python backend/app.py) lalu buka http://127.0.0.1:5000</p>`;
+    $("menuGrid").innerHTML = `<p class="card p-8 text-center hint bad">Gagal memuat menu. Periksa koneksi backend PythonAnywhere.</p>`;
   }
 }
 renderCart(); updatePlannerState(); setupReveal(); loadMenus();
